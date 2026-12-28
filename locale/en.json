@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Attention notifier",
+    "description": "When DSH is not focused, flashes its taskbar icon and shows one Windows notification if a task needs you to choose an option, answer a question, confirm a plan, or grant permission, or if it hits a network disconnection, timeout, or other error. Notifications state the type and concrete content. If DSH has no taskbar icon, only the notification is shown."
+  }
+}
