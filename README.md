@@ -2,6 +2,16 @@
 
 这个 DSH 桌面端插件（仅 Windows）会在 DSH 没有处于前台时，用任务栏闪烁和 Windows 通知提醒你回来处理任务。
 
+## 安装
+
+在 DSH 的插件页面添加本仓库，或者执行：
+
+```powershell
+dsh plugin add github:YatsarSelah/dsh-unfocused-alert
+```
+
+启用后无需其他配置。只有 Windows 桌面端会发送提醒。
+
 ## 会提醒什么
 
 - **选择选项**：`ask_user_question` 通过选项让你做选择。
