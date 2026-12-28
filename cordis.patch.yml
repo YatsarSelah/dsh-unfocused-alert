@@ -1,0 +1,4 @@
+- insert:
+    - id: dsh-unfocused-alert
+      name: dsh-unfocused-alert
+      config: {}
