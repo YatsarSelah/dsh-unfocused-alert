@@ -4,6 +4,21 @@
   "description": "Windows taskbar and notification reminders for DSH prompts and task errors when the desktop app is not focused.",
   "type": "module",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/YatsarSelah/dsh-unfocused-alert.git"
+  },
+  "homepage": "https://github.com/YatsarSelah/dsh-unfocused-alert#readme",
+  "bugs": {
+    "url": "https://github.com/YatsarSelah/dsh-unfocused-alert/issues"
+  },
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "windows",
+    "notification",
+    "taskbar"
+  ],
   "exports": {
     ".": "./index.js",
     "./locale/*.json": "./locale/*.json",
