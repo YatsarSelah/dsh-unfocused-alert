@@ -32,7 +32,7 @@ dsh plugin add github:YatsarSelah/dsh-unfocused-alert
 
 ## 实现说明
 
-- 宿主插件通过 `user-questions/request`、`approval/request`、`agent/request-error`、`agent/error` 和 `api-session/error` 事件只读观察提醒时机，不会消费或改变这些事件的结果。
+- 宿主插件通过 `user-questions/request`、`approval/request`、`agent/request-finish`、`agent/error` 和 `api-session/error` 事件只读观察提醒时机，不会消费或改变这些事件的结果。
 - Windows 通知通过 DSH 桌面安装包的 `dshDesktopAppId`（当前为 `com.deepseek.dsh`）发送，因此显示为 DSH 的通知。
 - 原生调用由随包附带的 `notify.ps1` 完成；每次提醒都会启动一个没有窗口的 Windows PowerShell 5.1 辅助进程。需要任务栏闪烁时，该进程会保留到 DSH 回到前台并清除徽标，然后退出。
 - 不发起网络请求，不写入会话，不修改 DSH 权限或审批策略。

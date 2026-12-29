@@ -372,9 +372,11 @@ function createNotifier(ctx) {
     }
   }
 
-  function onAgentRequestError(payload) {
+  function onAgentRequestFinish(payload) {
     try {
-      const failure = payload?.failure
+      const reason = payload?.reason
+      if (reason?.kind !== 'error' && reason?.kind !== 'aborted') return
+      const failure = reason.failure
       if (!failure || typeof failure !== 'object') return
       const details = {
         message: cleanText(failure.message) || '模型请求失败。',
@@ -383,11 +385,11 @@ function createNotifier(ctx) {
       if (networkKind(details.codes, details.message) === null) return
       const sessionKey = String(payload?.agent?.id ?? 'unknown')
       if (!claimNetworkAlert(sessionKey)) return
-      const context = [cleanText(payload.provider), details.codes[0]].filter(Boolean).join(' · ')
+      const context = [cleanText(payload?.config?.provider), details.codes[0]].filter(Boolean).join(' · ')
       const prefix = context ? `[${context}] ` : ''
       spawnAlert(buildErrorAlert(details, prefix))
     } catch (error) {
-      logWarning('could not observe a model request error', error)
+      logWarning('could not observe a model request finish', error)
     }
   }
 
@@ -448,7 +450,7 @@ function createNotifier(ctx) {
   return {
     onUserQuestions,
     onApproval,
-    onAgentRequestError,
+    onAgentRequestFinish,
     onAgentError,
     onApiSessionError,
     dispose,
@@ -472,8 +474,8 @@ export function apply(ctx) {
     return next()
   }, { prepend: true, global: true })
 
-  ctx.on('agent/request-error', (payload, next) => {
-    notifier.onAgentRequestError(payload)
+  ctx.on('agent/request-finish', (payload, next) => {
+    notifier.onAgentRequestFinish(payload)
     return next()
   }, { prepend: true, global: true })
 
