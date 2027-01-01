@@ -12,6 +12,7 @@ import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import z from '@deepseek-ai/schemastery'
 
 const HELPER_PATH = fileURLToPath(new URL('./notify.ps1', import.meta.url))
 const LOGGER_NAME = 'dsh-unfocused-alert'
@@ -20,6 +21,38 @@ const NETWORK_ALERT_COOLDOWN_MS = 60_000
 const ERROR_ALERT_DEDUPE_MS = 5_000
 const FINAL_ERROR_SUPPRESSION_MS = 1_500
 const MAX_HELPER_LIFETIME_MINUTES = 15
+
+/**
+ * Live notification preferences. Volatile fields take effect without
+ * restarting the plugin, and every setting defaults to the previous behavior.
+ */
+export const Config = z.object({
+  chooseOption: z.boolean().default(true).volatile(),
+  answerQuestion: z.boolean().default(true).volatile(),
+  approval: z.boolean().default(true).volatile(),
+  planReview: z.boolean().default(true).volatile(),
+  networkDisconnected: z.boolean().default(true).volatile(),
+  networkTimeout: z.boolean().default(true).volatile(),
+  taskError: z.boolean().default(true).volatile(),
+  taskbar: z.boolean().default(true).volatile(),
+  windowsNotification: z.boolean().default(true).volatile(),
+})
+
+const ALERT_TYPE_LABELS = Object.freeze({
+  chooseOption: '选择选项',
+  answerQuestion: '回答问题',
+  approval: '请求授权',
+  planReview: '计划确认',
+  networkDisconnected: '网络断开',
+  networkTimeout: '网络超时',
+  taskError: '任务出错',
+})
+const ALERT_TYPE_KEYS = Object.freeze(Object.keys(ALERT_TYPE_LABELS))
+const DEFAULT_SETTINGS = Object.freeze({
+  ...Object.fromEntries(ALERT_TYPE_KEYS.map(key => [key, true])),
+  taskbar: true,
+  windowsNotification: true,
+})
 
 const NETWORK_CODES = new Set([
   'TRANSPORT',
@@ -111,6 +144,22 @@ function localizedText(value) {
   return ''
 }
 
+function readSetting(config, key) {
+  const field = config?.[key]
+  const value = field !== null && typeof field === 'object' && typeof field.get === 'function'
+    ? field.get()
+    : field
+  return typeof value === 'boolean' ? value : DEFAULT_SETTINGS[key]
+}
+
+function readSettings(config) {
+  return Object.fromEntries(Object.keys(DEFAULT_SETTINGS).map(key => [key, readSetting(config, key)]))
+}
+
+function canAlert(settings, type) {
+  return settings[type] === true && (settings.taskbar === true || settings.windowsNotification === true)
+}
+
 function networkKind(codes, message) {
   const upperCodes = (Array.isArray(codes) ? codes : [codes])
     .filter(code => typeof code === 'string')
@@ -183,10 +232,11 @@ function buildQuestionAlert(request) {
   if (questions.length === 0) return null
 
   const kinds = questions.map(question => question.intent?.kind)
-  let type = '回答问题'
-  if (kinds.includes('approval')) type = '请求授权'
-  else if (kinds.includes('plan-review')) type = '计划确认'
-  else if (questions.some(question => Array.isArray(question.options) && question.options.length > 0)) type = '选择选项'
+  let type = 'answerQuestion'
+  if (kinds.includes('approval')) type = 'approval'
+  else if (kinds.includes('plan-review')) type = 'planReview'
+  else if (questions.some(question => Array.isArray(question.options) && question.options.length > 0)) type = 'chooseOption'
+  const label = ALERT_TYPE_LABELS[type]
 
   const lines = questions.slice(0, 6).map((question, index) => {
     const intent = question.intent
@@ -213,8 +263,11 @@ function buildQuestionAlert(request) {
   if (questions.length > 6) lines.push(`…另有 ${questions.length - 6} 个问题，请在 DSH 中查看。`)
 
   return {
-    title: `DSH · ${type}`,
-    body: clipText(`类型：${type}\n${lines.join('\n')}`),
+    type,
+    alert: {
+      title: `DSH · ${label}`,
+      body: clipText(`类型：${label}\n${lines.join('\n')}`),
+    },
   }
 }
 
@@ -226,19 +279,26 @@ function buildApprovalAlert(request) {
     `工具：${tool}`,
     reason ? `内容：${reason}` : `内容：AI 请求授权执行工具「${tool}」。`,
   ]
-  return { title: 'DSH · 请求授权', body: clipText(lines.join('\n')) }
+  return {
+    type: 'approval',
+    alert: { title: `DSH · ${ALERT_TYPE_LABELS.approval}`, body: clipText(lines.join('\n')) },
+  }
 }
 
 function buildErrorAlert(details, prefix = '') {
   const kind = networkKind(details.codes, details.message)
-  const type = kind === 'timeout' ? '网络超时' : kind === 'disconnected' ? '网络断开' : '任务出错'
+  const type = kind === 'timeout' ? 'networkTimeout' : kind === 'disconnected' ? 'networkDisconnected' : 'taskError'
+  const label = ALERT_TYPE_LABELS[type]
   const code = details.codes.filter(code => code && code !== 'UNKNOWN').slice(0, 3).join(', ')
-  const lines = [`类型：${type}`, `内容：${prefix}${details.message}`]
+  const lines = [`类型：${label}`, `内容：${prefix}${details.message}`]
   if (code) lines.push(`错误代码：${code}`)
-  return { title: `DSH · ${type}`, body: clipText(lines.join('\n')) }
+  return {
+    type,
+    alert: { title: `DSH · ${label}`, body: clipText(lines.join('\n')) },
+  }
 }
 
-function createNotifier(ctx) {
+export function createNotifier(ctx, config = {}, { spawnProcess = spawn } = {}) {
   const logger = ctx.logger(LOGGER_NAME)
   const psExecutable = powershellPath()
   const dshExecutable = desktopExecutable()
@@ -295,8 +355,18 @@ function createNotifier(ctx) {
     }
   }
 
-  function spawnAlert(alert) {
-    if (disposed || !alert?.body) return
+  function stopChild(stopFile) {
+    if (!stopFile) return
+    try {
+      writeFileSync(stopFile, '', 'utf8')
+    } catch {
+      // The process-liveness check in the helper still ends it.
+    }
+  }
+
+  function spawnAlert(result, settings) {
+    const alert = result?.alert
+    if (disposed || !alert?.body || !canAlert(settings, result.type)) return false
     const stopFile = join(tmpdir(), `dsh-attention-${process.pid}-${randomUUID()}.stop`)
     const payload = {
       title: clipText(alert.title || 'DSH 提醒', 120),
@@ -306,11 +376,13 @@ function createNotifier(ctx) {
       parentPid: process.pid,
       stopFile,
       maxLifetimeMinutes: MAX_HELPER_LIFETIME_MINUTES,
+      taskbar: settings.taskbar,
+      windowsNotification: settings.windowsNotification,
     }
 
     let child
     try {
-      child = spawn(psExecutable, [
+      child = spawnProcess(psExecutable, [
         '-NoLogo',
         '-NoProfile',
         '-NonInteractive',
@@ -328,10 +400,10 @@ function createNotifier(ctx) {
       })
     } catch (error) {
       logWarning('could not start the Windows attention helper', error)
-      return
+      return false
     }
 
-    children.set(child, stopFile)
+    children.set(child, { stopFile, type: result.type, taskbar: settings.taskbar })
     child.once('error', (error) => {
       children.delete(child)
       removeStopFile(stopFile)
@@ -344,6 +416,14 @@ function createNotifier(ctx) {
     child.stdin.on('error', () => {})
     child.unref()
     child.stdin.end(Buffer.from(JSON.stringify(payload), 'utf8').toString('base64'))
+    return true
+  }
+
+  function alertIfEnabled(result) {
+    if (!result) return false
+    const settings = readSettings(config)
+    if (!canAlert(settings, result.type)) return false
+    return spawnAlert(result, settings)
   }
 
   function onUserQuestions(request) {
@@ -352,8 +432,7 @@ function createNotifier(ctx) {
         if (seenRequestObjects.has(request)) return
         seenRequestObjects.add(request)
       }
-      const alert = buildQuestionAlert(request)
-      if (alert) spawnAlert(alert)
+      alertIfEnabled(buildQuestionAlert(request))
     } catch (error) {
       logWarning('could not observe a user question request', error)
     }
@@ -365,8 +444,7 @@ function createNotifier(ctx) {
         if (seenRequestObjects.has(request)) return
         seenRequestObjects.add(request)
       }
-      const alert = buildApprovalAlert(request)
-      spawnAlert(alert)
+      alertIfEnabled(buildApprovalAlert(request))
     } catch (error) {
       logWarning('could not observe an approval request', error)
     }
@@ -383,11 +461,14 @@ function createNotifier(ctx) {
         codes: typeof failure.code === 'string' ? [failure.code] : [],
       }
       if (networkKind(details.codes, details.message) === null) return
-      const sessionKey = String(payload?.agent?.id ?? 'unknown')
-      if (!claimNetworkAlert(sessionKey)) return
       const context = [cleanText(payload?.config?.provider), details.codes[0]].filter(Boolean).join(' · ')
       const prefix = context ? `[${context}] ` : ''
-      spawnAlert(buildErrorAlert(details, prefix))
+      const result = buildErrorAlert(details, prefix)
+      const settings = readSettings(config)
+      if (!canAlert(settings, result.type)) return
+      const sessionKey = String(payload?.agent?.id ?? 'unknown')
+      if (!claimNetworkAlert(sessionKey)) return
+      spawnAlert(result, settings)
     } catch (error) {
       logWarning('could not observe a model request finish', error)
     }
@@ -395,17 +476,20 @@ function createNotifier(ctx) {
 
   function onAgentError(payload) {
     try {
+      const details = extractError(payload?.error)
+      const kind = networkKind(details.codes, details.message)
+      const result = buildErrorAlert(details)
+      const settings = readSettings(config)
+      if (!canAlert(settings, result.type)) return
       const sessionKey = String(payload?.agent?.id ?? 'unknown')
       lastAgentError.set(sessionKey, nowMs())
       prune(lastAgentError, FINAL_ERROR_SUPPRESSION_MS * 4)
-      const details = extractError(payload?.error)
-      const kind = networkKind(details.codes, details.message)
       if (kind !== null) {
         if (!claimNetworkAlert(sessionKey)) return
       } else if (!claimErrorAlert(`agent:${sessionKey}:${details.message}`)) {
         return
       }
-      spawnAlert(buildErrorAlert(details))
+      spawnAlert(result, settings)
     } catch (error) {
       logWarning('could not observe an agent error', error)
     }
@@ -422,25 +506,33 @@ function createNotifier(ctx) {
         codes: [],
       }
       const kind = networkKind(details.codes, details.message)
+      const result = buildErrorAlert(details)
+      const settings = readSettings(config)
+      if (!canAlert(settings, result.type)) return
       if (kind !== null) {
         if (!claimNetworkAlert(sessionKey)) return
       } else if (!claimErrorAlert(`api:${sessionKey}:${details.message}`)) {
         return
       }
-      spawnAlert(buildErrorAlert(details))
+      spawnAlert(result, settings)
     } catch (error) {
       logWarning('could not observe a session error', error)
     }
   }
 
+  function onSettingsChanged() {
+    const settings = readSettings(config)
+    for (const state of children.values()) {
+      if (settings[state.type] !== true || (state.taskbar && settings.taskbar !== true)) {
+        stopChild(state.stopFile)
+      }
+    }
+  }
+
   function dispose() {
     disposed = true
-    for (const [child, stopFile] of children) {
-      try {
-        writeFileSync(stopFile, '', 'utf8')
-      } catch {
-        // The process-liveness check in the helper still ends it.
-      }
+    for (const state of children.values()) {
+      stopChild(state.stopFile)
     }
     networkAlerts.clear()
     errorAlerts.clear()
@@ -453,16 +545,23 @@ function createNotifier(ctx) {
     onAgentRequestFinish,
     onAgentError,
     onApiSessionError,
+    onSettingsChanged,
     dispose,
   }
 }
 
 /** Host plugin body: observe events and leave their decisions untouched. */
-export function apply(ctx) {
+export function apply(ctx, config) {
   if (process.platform !== 'win32') return
 
-  const notifier = createNotifier(ctx)
+  const notifier = createNotifier(ctx, config)
   ctx.effect(() => () => notifier.dispose(), 'dsh-unfocused-alert: pending Windows alerts')
+  ctx.inject(['settings'], (child) => {
+    child.effect(() => child.settings.configure({ auto: false }, ctx.fiber), 'dsh-unfocused-alert: custom settings page')
+  })
+  ctx.on('loader/volatile-update', () => {
+    notifier.onSettingsChanged()
+  })
 
   ctx.on('user-questions/request', (request, next) => {
     notifier.onUserQuestions(request)

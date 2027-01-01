@@ -352,6 +352,10 @@ try {
   $title = [string]$payload.title
   $body = [string]$payload.body
   $appId = [string]$payload.appId
+  $showTaskbar = $true
+  if ($null -ne $payload.taskbar) { $showTaskbar = [bool]$payload.taskbar }
+  $showNotification = $true
+  if ($null -ne $payload.windowsNotification) { $showNotification = [bool]$payload.windowsNotification }
   if ([string]::IsNullOrWhiteSpace($appId)) { $appId = 'com.deepseek.dsh' }
   $parentPid = 0
   [void][int]::TryParse([string]$payload.parentPid, [ref]$parentPid)
@@ -360,20 +364,22 @@ try {
   if ($maxLifetimeMinutes -lt 1) { $maxLifetimeMinutes = 15 }
 
   if (-not [string]::IsNullOrWhiteSpace($dshExecutable) -and -not [AttentionNative]::IsDshFocused($dshExecutable)) {
-    try {
-      $attentionStarted = [AttentionNative]::StartAttention($dshExecutable)
-    } catch {
-      $attentionStarted = $false
+    if ($showTaskbar) {
+      try {
+        $attentionStarted = [AttentionNative]::StartAttention($dshExecutable)
+      } catch {
+        $attentionStarted = $false
+      }
     }
 
-    if (-not [string]::IsNullOrWhiteSpace($title) -and -not [string]::IsNullOrWhiteSpace($body)) {
+    if ($showNotification -and -not [string]::IsNullOrWhiteSpace($title) -and -not [string]::IsNullOrWhiteSpace($body)) {
       try {
         Show-DshToast -Title $title -Body $body -AppId $appId
       } catch {
       }
     }
 
-    if ($attentionStarted) {
+    if ($showTaskbar -and $attentionStarted) {
       $deadline = [DateTime]::UtcNow.AddMinutes($maxLifetimeMinutes)
       while ([DateTime]::UtcNow -lt $deadline) {
         Start-Sleep -Milliseconds 350

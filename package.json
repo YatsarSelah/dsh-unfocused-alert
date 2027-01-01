@@ -1,7 +1,7 @@
 {
   "name": "dsh-unfocused-alert",
-  "version": "1.1.0",
-  "description": "Windows taskbar and notification reminders for DSH prompts and task errors when the desktop app is not focused.",
+  "version": "1.2.0",
+  "description": "Windows taskbar and notification reminders for DSH prompts and task errors when the desktop app is not focused, with switches for each reminder type and delivery channel.",
   "type": "module",
   "license": "MIT",
   "repository": {
@@ -21,25 +21,40 @@
   ],
   "exports": {
     ".": "./index.js",
+    "./client": "./client.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
   "files": [
     "index.js",
+    "client.js",
     "notify.ps1",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
     "LICENSE",
-    "README.md"
+    "README.md",
+    "README.en.md"
   ],
+  "dependencies": {
+    "@deepseek-ai/schemastery": "~3.21.0"
+  },
   "engines": {
-    "dsh": "^0.4.0-rc.1",
+    "dsh": "^0.4.0-rc.2",
     "node": ">=20"
   },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-plugin-manager",
+        "@deepseek-ai/dsh-client-ui-settings"
+      ]
     }
   }
 }
