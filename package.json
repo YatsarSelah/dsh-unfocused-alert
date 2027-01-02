@@ -1,7 +1,7 @@
 {
   "name": "dsh-unfocused-alert",
-  "version": "1.2.0",
-  "description": "Windows taskbar and notification reminders for DSH prompts and task errors when the desktop app is not focused, with switches for each reminder type and delivery channel.",
+  "version": "1.2.1",
+  "description": "Windows taskbar and notification reminders for DSH prompts, task completion, and task errors when the desktop app is not focused, with switches for each reminder type and delivery channel.",
   "type": "module",
   "license": "MIT",
   "repository": {

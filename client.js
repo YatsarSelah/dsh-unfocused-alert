@@ -16,6 +16,7 @@ window.__ModuleLoader__.load({
       networkDisconnected: true,
       networkTimeout: true,
       taskError: true,
+      taskComplete: true,
       taskbar: true,
       windowsNotification: true,
     });
@@ -32,6 +33,7 @@ window.__ModuleLoader__.load({
       { key: 'networkDisconnected' },
       { key: 'networkTimeout' },
       { key: 'taskError' },
+      { key: 'taskComplete' },
     ];
 
     const en = {
@@ -56,6 +58,8 @@ window.__ModuleLoader__.load({
       networkTimeoutHint: 'When a model request or connection times out.',
       taskError: 'Task error',
       taskErrorHint: 'When a task fails during a model request, an execution step, or background recovery.',
+      taskComplete: 'Task completed',
+      taskCompleteHint: 'Sends a Windows notification with the session title when a task finishes successfully. This reminder never flashes the taskbar.',
       saveHint: 'Changes are saved and applied immediately.',
       saving: 'Saving…',
       saved: 'Saved',
@@ -65,6 +69,7 @@ window.__ModuleLoader__.load({
       readOnly: 'This profile stores settings read-only.',
       warningChannels: 'Taskbar flashing and Windows notifications are both off, so no reminders will appear.',
       warningTypes: 'All reminder types are off, so no reminders will appear.',
+      warningTaskComplete: 'Task-completed reminders use Windows notifications only, but Windows notifications are off, so they will not appear.',
     };
 
     const zh = {
@@ -89,6 +94,8 @@ window.__ModuleLoader__.load({
       networkTimeoutHint: '模型请求或连接超时时。',
       taskError: '任务出错',
       taskErrorHint: '任务在模型请求、执行步骤或后台恢复时出错。',
+      taskComplete: '任务完成',
+      taskCompleteHint: '任务成功完成后发送包含会话标题的 Windows 通知；此提醒不会闪烁任务栏。',
       saveHint: '切换后立即保存并生效。',
       saving: '正在保存…',
       saved: '已保存',
@@ -98,6 +105,7 @@ window.__ModuleLoader__.load({
       readOnly: '当前配置为只读，无法保存更改。',
       warningChannels: '任务栏闪烁和 Windows 通知都已关闭，因此不会显示任何提醒。',
       warningTypes: '所有提醒类型都已关闭，因此不会显示任何提醒。',
+      warningTaskComplete: '任务完成提醒只通过 Windows 通知发送，但当前 Windows 通知已关闭，因此不会显示。',
     };
 
     const STYLES = `
@@ -271,11 +279,16 @@ window.__ModuleLoader__.load({
 
         const disabled = !state.writable || pending !== null;
         const warnings = [];
-        if (!settingValue(state.value, 'taskbar') && !settingValue(state.value, 'windowsNotification')) {
+        const channelsOff = !settingValue(state.value, 'taskbar') && !settingValue(state.value, 'windowsNotification');
+        const allTypesOff = TYPE_FIELDS.every(field => !settingValue(state.value, field.key));
+        if (channelsOff) {
           warnings.push(t('warningChannels'));
         }
-        if (TYPE_FIELDS.every(field => !settingValue(state.value, field.key))) {
+        if (allTypesOff) {
           warnings.push(t('warningTypes'));
+        }
+        if (!channelsOff && !allTypesOff && settingValue(state.value, 'taskComplete') && !settingValue(state.value, 'windowsNotification')) {
+          warnings.push(t('warningTaskComplete'));
         }
 
         let status = t('saveHint');

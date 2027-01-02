@@ -34,6 +34,7 @@ export const Config = z.object({
   networkDisconnected: z.boolean().default(true).volatile(),
   networkTimeout: z.boolean().default(true).volatile(),
   taskError: z.boolean().default(true).volatile(),
+  taskComplete: z.boolean().default(true).volatile(),
   taskbar: z.boolean().default(true).volatile(),
   windowsNotification: z.boolean().default(true).volatile(),
 })
@@ -46,6 +47,7 @@ const ALERT_TYPE_LABELS = Object.freeze({
   networkDisconnected: '网络断开',
   networkTimeout: '网络超时',
   taskError: '任务出错',
+  taskComplete: '任务完成',
 })
 const ALERT_TYPE_KEYS = Object.freeze(Object.keys(ALERT_TYPE_LABELS))
 const DEFAULT_SETTINGS = Object.freeze({
@@ -156,8 +158,18 @@ function readSettings(config) {
   return Object.fromEntries(Object.keys(DEFAULT_SETTINGS).map(key => [key, readSetting(config, key)]))
 }
 
-function canAlert(settings, type) {
-  return settings[type] === true && (settings.taskbar === true || settings.windowsNotification === true)
+function deliveryFor(settings, type) {
+  if (settings[type] !== true) return null
+  if (type === 'taskComplete') {
+    return settings.windowsNotification === true
+      ? { taskbar: false, windowsNotification: true }
+      : null
+  }
+  if (settings.taskbar !== true && settings.windowsNotification !== true) return null
+  return {
+    taskbar: settings.taskbar === true,
+    windowsNotification: settings.windowsNotification === true,
+  }
 }
 
 function networkKind(codes, message) {
@@ -298,6 +310,18 @@ function buildErrorAlert(details, prefix = '') {
   }
 }
 
+function buildTaskCompleteAlert(sessionTitle = '') {
+  const label = ALERT_TYPE_LABELS.taskComplete
+  const title = cleanText(sessionTitle) || '未命名会话'
+  return {
+    type: 'taskComplete',
+    alert: {
+      title: `DSH · ${label}`,
+      body: clipText(`会话：${title}\n类型：${label}\n内容：任务已成功完成，请回到 DSH 查看结果。`),
+    },
+  }
+}
+
 export function createNotifier(ctx, config = {}, { spawnProcess = spawn } = {}) {
   const logger = ctx.logger(LOGGER_NAME)
   const psExecutable = powershellPath()
@@ -364,9 +388,10 @@ export function createNotifier(ctx, config = {}, { spawnProcess = spawn } = {}) 
     }
   }
 
-  function spawnAlert(result, settings) {
+  function spawnAlert(result, delivery) {
     const alert = result?.alert
-    if (disposed || !alert?.body || !canAlert(settings, result.type)) return false
+    if (disposed || !alert?.body || !delivery) return false
+    if (delivery.taskbar !== true && delivery.windowsNotification !== true) return false
     const stopFile = join(tmpdir(), `dsh-attention-${process.pid}-${randomUUID()}.stop`)
     const payload = {
       title: clipText(alert.title || 'DSH 提醒', 120),
@@ -376,8 +401,8 @@ export function createNotifier(ctx, config = {}, { spawnProcess = spawn } = {}) 
       parentPid: process.pid,
       stopFile,
       maxLifetimeMinutes: MAX_HELPER_LIFETIME_MINUTES,
-      taskbar: settings.taskbar,
-      windowsNotification: settings.windowsNotification,
+      taskbar: delivery.taskbar,
+      windowsNotification: delivery.windowsNotification,
     }
 
     let child
@@ -403,7 +428,7 @@ export function createNotifier(ctx, config = {}, { spawnProcess = spawn } = {}) 
       return false
     }
 
-    children.set(child, { stopFile, type: result.type, taskbar: settings.taskbar })
+    children.set(child, { stopFile, type: result.type, taskbar: delivery.taskbar })
     child.once('error', (error) => {
       children.delete(child)
       removeStopFile(stopFile)
@@ -422,8 +447,9 @@ export function createNotifier(ctx, config = {}, { spawnProcess = spawn } = {}) 
   function alertIfEnabled(result) {
     if (!result) return false
     const settings = readSettings(config)
-    if (!canAlert(settings, result.type)) return false
-    return spawnAlert(result, settings)
+    const delivery = deliveryFor(settings, result.type)
+    if (!delivery) return false
+    return spawnAlert(result, delivery)
   }
 
   function onUserQuestions(request) {
@@ -465,10 +491,11 @@ export function createNotifier(ctx, config = {}, { spawnProcess = spawn } = {}) 
       const prefix = context ? `[${context}] ` : ''
       const result = buildErrorAlert(details, prefix)
       const settings = readSettings(config)
-      if (!canAlert(settings, result.type)) return
+      const delivery = deliveryFor(settings, result.type)
+      if (!delivery) return
       const sessionKey = String(payload?.agent?.id ?? 'unknown')
       if (!claimNetworkAlert(sessionKey)) return
-      spawnAlert(result, settings)
+      spawnAlert(result, delivery)
     } catch (error) {
       logWarning('could not observe a model request finish', error)
     }
@@ -480,7 +507,8 @@ export function createNotifier(ctx, config = {}, { spawnProcess = spawn } = {}) 
       const kind = networkKind(details.codes, details.message)
       const result = buildErrorAlert(details)
       const settings = readSettings(config)
-      if (!canAlert(settings, result.type)) return
+      const delivery = deliveryFor(settings, result.type)
+      if (!delivery) return
       const sessionKey = String(payload?.agent?.id ?? 'unknown')
       lastAgentError.set(sessionKey, nowMs())
       prune(lastAgentError, FINAL_ERROR_SUPPRESSION_MS * 4)
@@ -489,7 +517,7 @@ export function createNotifier(ctx, config = {}, { spawnProcess = spawn } = {}) 
       } else if (!claimErrorAlert(`agent:${sessionKey}:${details.message}`)) {
         return
       }
-      spawnAlert(result, settings)
+      spawnAlert(result, delivery)
     } catch (error) {
       logWarning('could not observe an agent error', error)
     }
@@ -508,15 +536,34 @@ export function createNotifier(ctx, config = {}, { spawnProcess = spawn } = {}) 
       const kind = networkKind(details.codes, details.message)
       const result = buildErrorAlert(details)
       const settings = readSettings(config)
-      if (!canAlert(settings, result.type)) return
+      const delivery = deliveryFor(settings, result.type)
+      if (!delivery) return
       if (kind !== null) {
         if (!claimNetworkAlert(sessionKey)) return
       } else if (!claimErrorAlert(`api:${sessionKey}:${details.message}`)) {
         return
       }
-      spawnAlert(result, settings)
+      spawnAlert(result, delivery)
     } catch (error) {
       logWarning('could not observe a session error', error)
+    }
+  }
+
+  function onSessionEvent(session, event) {
+    try {
+      if (event?.type !== 'turn/end' || event.data?.reason?.kind !== 'completed') return
+      const header = session?.header
+      if (header?.origin === 'subagent') return
+      if (typeof header?.delegationDepth === 'number' && header.delegationDepth > 0) return
+      let title = ''
+      try {
+        title = ctx.get?.('sessionTitle')?.get?.(session)?.title ?? ''
+      } catch {
+        // The title service is optional; the completion reminder still works without it.
+      }
+      alertIfEnabled(buildTaskCompleteAlert(title))
+    } catch (error) {
+      logWarning('could not observe a completed turn', error)
     }
   }
 
@@ -545,6 +592,7 @@ export function createNotifier(ctx, config = {}, { spawnProcess = spawn } = {}) 
     onAgentRequestFinish,
     onAgentError,
     onApiSessionError,
+    onSessionEvent,
     onSettingsChanged,
     dispose,
   }
@@ -585,4 +633,8 @@ export function apply(ctx, config) {
   ctx.on('api-session/error', (sessionId, message) => {
     notifier.onApiSessionError(sessionId, message)
   }, { prepend: true, global: true })
+
+  ctx.on('session/event', (session, event) => {
+    notifier.onSessionEvent(session, event)
+  })
 }

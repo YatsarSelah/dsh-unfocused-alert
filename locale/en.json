@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Attention notifier",
-    "description": "Reminds you when DSH is not in the foreground and a task needs you to choose an option, answer a question, confirm a plan, or grant permission, or hits a network disconnection, timeout, or other error. Configure each reminder type, taskbar flashing, and Windows notifications independently. Everything is enabled by default, and changes apply immediately."
+    "description": "Reminds you when DSH is not in the foreground and a task needs you to choose an option, answer a question, confirm a plan, or grant permission, hits a network disconnection, timeout, or other error, or finishes successfully. Configure each reminder type, taskbar flashing, and Windows notifications independently. Task-completed reminders use Windows notifications only and never flash the taskbar. Everything is enabled by default, and changes apply immediately."
   }
 }
